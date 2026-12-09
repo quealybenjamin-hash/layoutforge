@@ -1,5 +1,4 @@
 #include <Geode/Geode.hpp>
-#include <Geode/binding/GameObject.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/Notification.hpp>
@@ -7,9 +6,24 @@
 
 #include "Generator.hpp"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 using namespace geode::prelude;
 
 class $modify(ForgeEditorUI, EditorUI) {
+    struct Fields {
+        bool building = false;
+        std::vector<layoutforge::Chunk> chunks;
+        size_t index = 0;
+        int total = 0;
+        int placed = 0;
+        layoutforge::Stats stats;
+        layoutforge::Mode mode = layoutforge::Mode::Level;
+        cocos2d::CCLabelBMFont* label = nullptr;
+    };
+
     bool init(LevelEditorLayer* layer) {
         if (!EditorUI::init(layer)) {
             return false;
@@ -50,23 +64,30 @@ class $modify(ForgeEditorUI, EditorUI) {
             "LayoutForge",
             "Build a <cg>layout</c> or a full <cg>level</c>?\n\n"
             "<cy>Layout</c>: the level with no decoration.\n"
-            "<cy>Level</c>: the same level, with decoration.",
+            "<cy>Level</c>: the same level, with decoration and triggers.",
             "Layout", "Level",
             [this](FLAlertLayer*, bool level) {
-                build(level ? layoutforge::Mode::Level : layoutforge::Mode::Layout);
+                startBuild(level ? layoutforge::Mode::Level : layoutforge::Mode::Layout);
             }
         );
     }
 
-    void build(layoutforge::Mode mode) {
+    void startBuild(layoutforge::Mode mode) {
+        auto fields = m_fields;
+        if (fields->building) {
+            if (auto note = Notification::create("Still building", NotificationIcon::Warning, 1.5f)) {
+                note->show();
+            }
+            return;
+        }
         if (!m_editorLayer) {
             return;
         }
 
         deselectAll();
 
-        layoutforge::Options options;
         auto mod = Mod::get();
+        layoutforge::Options options;
         options.length = mod->getSettingValue<int>("length");
         options.difficulty = mod->getSettingValue<std::string>("difficulty");
         options.theme = mod->getSettingValue<std::string>("theme");
@@ -74,23 +95,95 @@ class $modify(ForgeEditorUI, EditorUI) {
         options.seed = mod->getSettingValue<int>("seed");
         options.mode = mode;
 
-        std::string error;
-        auto result = layoutforge::generate(m_editorLayer, options, error);
-        if (!result) {
-            FLAlertLayer::create("LayoutForge", error, "OK")->show();
+        auto built = layoutforge::plan(options);
+        if (built.chunks.empty()) {
+            FLAlertLayer::create("LayoutForge", "The generator returned an empty level.", "OK")->show();
             return;
         }
 
-        auto stats = *result;
-        int total = stats.blocks + stats.hazards + stats.deco;
-        std::string message = "Built " + std::to_string(total) + " objects in "
-            + std::to_string(stats.sections) + " sections. Seed " + std::to_string(stats.seed);
-        if (mode == layoutforge::Mode::Layout) {
-            message += " (layout)";
+        fields->chunks = std::move(built.chunks);
+        fields->stats = built.stats;
+        fields->mode = mode;
+        fields->index = 0;
+        fields->placed = 0;
+        fields->total = built.stats.blocks + built.stats.hazards
+            + built.stats.deco + built.stats.triggers;
+        fields->building = true;
+
+        auto winSize = CCDirector::get()->getWinSize();
+        auto label = CCLabelBMFont::create("Building layout 0%", "bigFont.fnt");
+        label->setScale(0.5f);
+        label->setPosition({winSize.width / 2.f, winSize.height - 24.f});
+        label->setZOrder(200);
+        label->setID("forge-progress"_spr);
+        this->addChild(label);
+        fields->label = label;
+
+        // Six objects every 0.05 seconds. A long level takes a few seconds,
+        // so the game stays smooth while the level appears.
+        this->schedule(schedule_selector(ForgeEditorUI::buildTick), 0.05f);
+    }
+
+    void buildTick(float) {
+        auto fields = m_fields;
+        if (!fields->building) {
+            this->unschedule(schedule_selector(ForgeEditorUI::buildTick));
+            return;
+        }
+        if (!m_editorLayer) {
+            finishBuild();
+            return;
+        }
+        if (fields->index >= fields->chunks.size()) {
+            finishBuild();
+            return;
         }
 
-        if (auto notification = Notification::create(message.c_str(), NotificationIcon::Success, 2.f)) {
-            notification->show();
+        auto const& chunk = fields->chunks[fields->index];
+        m_editorLayer->createObjectsFromString(chunk.data, false, false);
+
+        fields->placed += chunk.objects;
+        fields->index++;
+
+        if (fields->label) {
+            int percent = fields->total > 0 ? (fields->placed * 100) / fields->total : 100;
+            std::string text = "Building " + chunk.stage + " " + std::to_string(percent) + "%";
+            fields->label->setString(text.c_str());
+        }
+    }
+
+    void finishBuild() {
+        auto fields = m_fields;
+        fields->building = false;
+        this->unschedule(schedule_selector(ForgeEditorUI::buildTick));
+
+        if (fields->label) {
+            fields->label->setString("Done");
+            fields->label->runAction(CCSequence::create(
+                CCDelayTime::create(0.5f),
+                CCFadeOut::create(0.4f),
+                nullptr
+            ));
+            fields->label = nullptr;
+        }
+
+        if (!m_editorLayer) {
+            return;
+        }
+
+        auto stats = fields->stats;
+        int total = stats.blocks + stats.hazards + stats.deco + stats.triggers;
+        std::string message = "Built " + std::to_string(total) + " objects in "
+            + std::to_string(stats.sections) + " sections";
+        if (fields->mode == layoutforge::Mode::Layout) {
+            message += " (layout)";
+        } else {
+            message += " with " + std::to_string(stats.triggers) + " triggers";
+        }
+        message += ". Seed " + std::to_string(stats.seed);
+
+        if (auto note = Notification::create(message.c_str(), NotificationIcon::Success, 3.f)) {
+            note->show();
         }
     }
 };

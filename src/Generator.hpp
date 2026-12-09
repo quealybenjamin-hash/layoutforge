@@ -1,17 +1,13 @@
 #pragma once
 
-#include <Geode/Geode.hpp>
-
-#include <optional>
 #include <string>
-
-class LevelEditorLayer;
+#include <vector>
 
 namespace layoutforge {
 
 enum class Mode {
     Layout,   // level with no decoration
-    Level,    // level plus the decoration pass
+    Level,    // level plus the decoration and trigger pass
 };
 
 struct Options {
@@ -27,13 +23,24 @@ struct Stats {
     int blocks = 0;
     int hazards = 0;
     int deco = 0;
+    int triggers = 0;
     int sections = 0;
     int seed = 0;
 };
 
-// Adds the level to the open editor.
-// It only adds objects. It never deletes or moves existing ones.
-// Returns no value and fills `error` when the editor is not ready.
-std::optional<Stats> generate(LevelEditorLayer* editor, Options const& options, std::string& error);
+// One piece of the level, ready to hand to LevelEditorLayer::createObjectsFromString.
+struct Chunk {
+    std::string data;    // level-string objects, separated by ';'
+    int objects = 0;
+    std::string stage;   // "layout", "decoration" or "triggers"
+};
+
+struct Plan {
+    std::vector<Chunk> chunks;
+    Stats stats;
+};
+
+// Builds the whole level in memory. No editor needed, so it is easy to test.
+Plan plan(Options const& options);
 
 }

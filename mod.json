@@ -6,7 +6,7 @@
 	},
 	"id": "layoutforge.generator",
 	"name": "LayoutForge",
-	"version": "v1.1.0",
+	"version": "v1.2.0",
 	"developer": "LayoutForge",
 	"description": "Generate a full level in the editor: layout first, then decoration.",
 	"tags": ["editor", "offline"],
