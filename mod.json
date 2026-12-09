@@ -6,7 +6,7 @@
 	},
 	"id": "layoutforge.generator",
 	"name": "LayoutForge",
-	"version": "v1.0.0",
+	"version": "v1.1.0",
 	"developer": "LayoutForge",
 	"description": "Generate a full level in the editor: layout first, then decoration.",
 	"tags": ["editor", "offline"],
@@ -33,17 +33,11 @@
 			"name": "Decoration theme",
 			"description": "The object set used by the decoration pass."
 		},
-		"decorate": {
-			"type": "bool",
-			"default": true,
-			"name": "Add decoration",
-			"description": "Run the decoration pass after the layout pass."
-		},
 		"obstacles": {
 			"type": "bool",
 			"default": true,
 			"name": "Add hazards",
-			"description": "Add spikes, orbs and pads to the layout."
+			"description": "Add spikes, orbs and pads to the level."
 		},
 		"seed": {
 			"type": "int",

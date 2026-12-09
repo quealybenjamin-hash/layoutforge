@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <random>
+#include <set>
+#include <utility>
+#include <vector>
 
 using namespace geode::prelude;
 
@@ -13,9 +16,10 @@ namespace layoutforge {
 
 namespace {
 
-constexpr float GRID = 30.f;       // one editor unit
-constexpr float GROUND_Y = 15.f;   // bottom row of blocks
-constexpr float CAM_LIMIT = 430.f; // objects above this are rarely seen
+constexpr float GRID = 30.f;      // one editor cell
+constexpr float BASE_Y = 15.f;    // floor row
+constexpr float START_X = 315.f;  // centre of cell 0
+constexpr int GROUND_FROM = -10;  // floor before cell 0, under the spawn
 
 struct Rng {
     std::mt19937 engine;
@@ -36,15 +40,152 @@ ids::Theme const& themeFor(std::string const& name) {
     return ids::tech;
 }
 
-// GD 2.2091: LevelEditorLayer::createObject(int, CCPoint, bool noUndo).
-// noUndo = false keeps the object in the editor undo history.
-GameObject* place(LevelEditorLayer* editor, int objectID, cocos2d::CCPoint position) {
-    if (!editor) return nullptr;
-    auto object = editor->createObject(objectID, position, false);
-    if (object) {
-        object->setPosition(position);
+// One section is one buildable idea. The level is a row of these, so every
+// part of it has a purpose: rest, jump, climb, orb, pad.
+enum class Pattern { Rest, Spikes, Gap, Stairs, Orb, Pad, Blocks };
+
+Pattern pickPattern(Rng& rng, int section, Pattern prev, bool hard, bool easy) {
+    // The first section is always flat, and every sixth section is a rest.
+    if (section == 0 || section % 6 == 5) return Pattern::Rest;
+
+    // Two jump sections in a row would leave no room to land.
+    if (prev == Pattern::Gap || prev == Pattern::Orb || prev == Pattern::Pad) {
+        return Pattern::Rest;
     }
-    return object;
+
+    int roll = rng.range(1, 100);
+    if (easy) {
+        if (roll <= 40) return Pattern::Rest;
+        if (roll <= 78) return Pattern::Spikes;
+        if (roll <= 94) return Pattern::Gap;
+        return Pattern::Blocks;
+    }
+    if (hard) {
+        if (roll <= 10) return Pattern::Rest;
+        if (roll <= 30) return Pattern::Spikes;
+        if (roll <= 50) return Pattern::Gap;
+        if (roll <= 68) return Pattern::Stairs;
+        if (roll <= 84) return Pattern::Orb;
+        return Pattern::Pad;
+    }
+    if (roll <= 20) return Pattern::Rest;
+    if (roll <= 48) return Pattern::Spikes;
+    if (roll <= 70) return Pattern::Gap;
+    if (roll <= 86) return Pattern::Stairs;
+    if (roll <= 94) return Pattern::Orb;
+    return Pattern::Pad;
+}
+
+struct Builder {
+    LevelEditorLayer* editor = nullptr;
+    bool allowHazards = true;
+    Stats stats;
+
+    // Cheating a duplicate into a cell is a bug, so every layer keeps its cells.
+    std::set<std::pair<int, int>> solid;
+    std::set<std::pair<int, int>> hazard;
+    std::set<std::pair<int, int>> deco;
+
+    GameObject* place(int cell, int row, int id, std::set<std::pair<int, int>>& layer) {
+        if (!editor) return nullptr;
+        auto key = std::make_pair(cell, row);
+        if (!layer.insert(key).second) return nullptr;
+        return editor->createObject(id, cocos2d::CCPoint{START_X + cell * GRID, BASE_Y + row * GRID}, false);
+    }
+
+    void block(int cell, int row = 0, int id = ids::block) {
+        if (place(cell, row, id, solid)) stats.blocks++;
+    }
+    void hazardAt(int cell, int row, int id) {
+        if (!allowHazards) return;
+        if (place(cell, row, id, hazard)) stats.hazards++;
+    }
+    GameObject* decoNode(int cell, int row, int id) {
+        if (solid.count({cell, row}) || deco.count({cell, row})) return nullptr;
+        auto object = place(cell, row, id, deco);
+        if (object) stats.deco++;
+        return object;
+    }
+};
+
+// Each pattern puts down its own floor, so the sections join without seams.
+int buildPattern(Builder& b, Pattern p, int start, bool hard, Rng& rng) {
+    switch (p) {
+        case Pattern::Rest: {
+            for (int i = 0; i < 6; ++i) b.block(start + i);
+            return 6;
+        }
+
+        case Pattern::Spikes: {
+            for (int i = 0; i < 8; ++i) b.block(start + i);
+            b.hazardAt(start + 3, 0, ids::spike);
+            if (hard) {
+                b.hazardAt(start + 4, 0, ids::spike);
+                b.hazardAt(start + 6, 0, ids::spikeSmall);
+            } else {
+                b.hazardAt(start + 5, 0, ids::spikeSmall);
+            }
+            return 8;
+        }
+
+        case Pattern::Gap: {
+            int width = hard ? 3 : 2;
+            for (int i = 0; i < 8; ++i) {
+                bool inGap = i >= 3 && i < 3 + width;
+                if (!inGap) b.block(start + i);
+            }
+            if (hard) {
+                // a landing platform above the far edge
+                b.block(start + 5, 3, ids::platform);
+                b.block(start + 6, 3, ids::platform);
+            }
+            return 8;
+        }
+
+        case Pattern::Stairs: {
+            for (int i = 0; i < 10; ++i) b.block(start + i);
+            b.block(start + 3, 1);          // step
+            b.block(start + 4, 1);          // step
+            b.block(start + 4, 2);          // top step, two blocks high
+            b.block(start + 6, 4, ids::platform);
+            b.block(start + 7, 4, ids::platform);
+            b.hazardAt(start + 8, 0, ids::spikeSmall);
+            return 10;
+        }
+
+        case Pattern::Orb: {
+            int width = 3;
+            for (int i = 0; i < 9; ++i) {
+                bool inGap = i >= 3 && i < 3 + width;
+                if (!inGap) b.block(start + i);
+            }
+            b.hazardAt(start + 4, 3, ids::orbYellow);
+            b.block(start + 7, 2, ids::platform);
+            return 9;
+        }
+
+        case Pattern::Pad: {
+            int width = hard ? 4 : 3;
+            for (int i = 0; i < 9; ++i) {
+                bool inGap = i >= 3 && i < 3 + width;
+                if (!inGap) b.block(start + i);
+            }
+            b.hazardAt(start + 2, 0, ids::padYellow);
+            return 9;
+        }
+
+        case Pattern::Blocks: {
+            for (int i = 0; i < 8; ++i) b.block(start + i);
+            b.block(start + 4, 1);
+            b.block(start + 4, 2);
+            b.hazardAt(start + 2, 0, ids::spikeSmall);
+            for (int i = 0; i < rng.range(1, 2); ++i) {
+                b.block(start + 6 + i, 1, ids::platform);
+            }
+            return 8;
+        }
+    }
+    return 6;
 }
 
 }
@@ -55,125 +196,82 @@ std::optional<Stats> generate(LevelEditorLayer* editor, Options const& options, 
         return std::nullopt;
     }
 
-    Stats stats;
+    Builder b;
+    b.editor = editor;
+    b.allowHazards = options.obstacles;
 
-    // A fixed seed builds the same level again. 0 means "surprise me".
     unsigned int seed = options.seed > 0
         ? static_cast<unsigned int>(options.seed)
         : static_cast<unsigned int>(std::random_device{}());
-    stats.seed = static_cast<int>(seed);
+    b.stats.seed = static_cast<int>(seed);
     Rng rng(seed);
 
     bool hard = options.difficulty == "Hard";
     bool easy = options.difficulty == "Easy";
 
-    int units = std::max(12, options.length * 4);   // about 4 cells per second
-    int gapChance = hard ? 45 : (easy ? 12 : 25);
-    int hazardChance = hard ? 55 : (easy ? 15 : 32);
+    // About four cells per second keeps the pace of a normal level.
+    int targetCells = std::max(40, options.length * 4);
 
-    // ---------- pass 1: layout ----------
-    for (int x = 0; x < units; ++x) {
-        float px = 300.f + x * GRID;   // start after the spawn trigger
-
-        int rows = 1;
-        if (rng.chance(18)) rows = 2;
-        if (hard && rng.chance(10)) rows = 3;
-
-        for (int row = 0; row < rows; ++row) {
-            if (place(editor, ids::block, {px, GROUND_Y + row * GRID})) {
-                stats.blocks++;
-            }
-        }
-
-        // Floating platforms make the layout less flat.
-        if (rng.chance(14)) {
-            int height = rng.range(3, 6);
-            for (int i = 0; i < 2; ++i) {
-                if (place(editor, ids::platform, {px + i * GRID, GROUND_Y + height * GRID})) {
-                    stats.blocks++;
-                }
-            }
-        }
-
-        // Gaps on the floor: the player must jump.
-        if (options.obstacles && rng.chance(gapChance)) {
-            int width = rng.range(1, hard ? 3 : 2);
-            for (int i = 0; i < width; ++i) {
-                if (place(editor, ids::spike, {px + i * GRID, GROUND_Y})) {
-                    stats.hazards++;
-                }
-            }
-            x += width;
-        }
-
-        // Ceiling spikes force a low route.
-        if (options.obstacles && rng.chance(hazardChance / 2)) {
-            if (place(editor, ids::spikeSmall, {px, GROUND_Y + 7 * GRID})) {
-                stats.hazards++;
-            }
-        }
-
-        // Pads and orbs give the jump sections a rhythm.
-        if (options.obstacles && rng.chance(12)) {
-            int id = rng.chance(60) ? ids::padYellow : ids::padBlue;
-            if (place(editor, id, {px, GROUND_Y})) stats.hazards++;
-        }
-        if (options.obstacles && rng.chance(10)) {
-            if (place(editor, ids::orbYellow, {px, GROUND_Y + 3 * GRID})) stats.hazards++;
-        }
+    // Floor under the spawn point, so the player never falls at the start.
+    for (int c = GROUND_FROM; c < 0; ++c) {
+        b.block(c);
     }
 
-    // A wall marks the end so the level has a clear finish line.
-    float endX = 300.f + units * GRID;
+    std::vector<int> sectionStarts;
+    int cell = 0;
+    Pattern prev = Pattern::Rest;
+
+    while (cell < targetCells && static_cast<int>(sectionStarts.size()) < 200) {
+        Pattern p = pickPattern(rng, static_cast<int>(sectionStarts.size()), prev, hard, easy);
+        sectionStarts.push_back(cell);
+        cell += buildPattern(b, p, cell, hard, rng);
+        prev = p;
+    }
+    b.stats.sections = static_cast<int>(sectionStarts.size());
+
+    // Finish: a flat run, then an eight block wall that ends the level.
+    for (int i = 0; i < 8; ++i) {
+        b.block(cell + i);
+    }
     for (int row = 0; row < 8; ++row) {
-        if (place(editor, ids::endWall, {endX, GROUND_Y + row * GRID})) stats.blocks++;
+        b.block(cell + 8, row);
     }
 
-    // ---------- pass 2: decoration ----------
-    if (options.decorate) {
+    // ---------- decoration ----------
+    if (options.mode == Mode::Level) {
         auto const& theme = themeFor(options.theme);
 
-        for (int x = 0; x < units; x += 2) {
-            float px = 300.f + x * GRID;
-
-            // Ground cover sits just below the floor line.
-            if (rng.chance(55)) {
-                auto object = place(editor, theme.ground, {px, GROUND_Y - GRID * 1.2f});
-                if (object) {
-                    object->setZOrder(-1);
-                    object->setScale(rng.range(70, 130) / 100.f);
-                    stats.deco++;
-                }
+        for (auto const& [c, r] : b.solid) {
+            if (r != 0 || c % 2 != 0) continue;
+            if (!rng.chance(55)) continue;
+            if (auto object = b.decoNode(c, -1, theme.ground)) {
+                object->setZOrder(-1);
+                object->setScale(rng.range(70, 130) / 100.f);
             }
+        }
 
-            // Background structures give the level depth.
-            if (rng.chance(30)) {
-                float height = GROUND_Y + rng.range(2, 9) * GRID;
-                auto object = place(editor, theme.structure, {px, height});
-                if (object) {
-                    object->setZOrder(-4);
-                    object->setScale(rng.range(90, 200) / 100.f);
-                    object->setRotation(rng.range(0, 15) * (rng.chance(50) ? 1 : -1));
-                    stats.deco++;
-                }
+        for (int start : sectionStarts) {
+            if (auto object = b.decoNode(start, 11, theme.structure)) {
+                object->setZOrder(-4);
+                object->setScale(rng.range(90, 160) / 100.f);
+                object->setRotation(rng.range(0, 8) * (rng.chance(50) ? 1 : -1));
             }
+        }
 
-            // Accents sit high in the frame and stay sparse on purpose.
-            if (rng.chance(18)) {
-                auto object = place(editor, theme.accent, {px, CAM_LIMIT - rng.range(0, 90)});
-                if (object) {
-                    object->setZOrder(-2);
-                    object->setScale(rng.range(80, 160) / 100.f);
-                    stats.deco++;
-                }
+        for (int c = GROUND_FROM; c < cell; c += 4) {
+            if (!rng.chance(25)) continue;
+            if (auto object = b.decoNode(c, 13, theme.accent)) {
+                object->setZOrder(-2);
+                object->setScale(rng.range(80, 150) / 100.f);
             }
         }
     }
 
-    log::info("LayoutForge: {} blocks, {} hazards, {} decorations, seed {}",
-        stats.blocks, stats.hazards, stats.deco, stats.seed);
+    log::info("LayoutForge: {} sections, {} blocks, {} hazards, {} deco, seed {}, mode {}",
+        b.stats.sections, b.stats.blocks, b.stats.hazards, b.stats.deco, b.stats.seed,
+        options.mode == Mode::Level ? "level" : "layout");
 
-    return stats;
+    return b.stats;
 }
 
 }

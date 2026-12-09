@@ -3,6 +3,7 @@
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/Notification.hpp>
+#include <Geode/ui/Popup.hpp>
 
 #include "Generator.hpp"
 
@@ -45,6 +46,23 @@ class $modify(ForgeEditorUI, EditorUI) {
             return;
         }
 
+        geode::createQuickPopup(
+            "LayoutForge",
+            "Build a <cg>layout</c> or a full <cg>level</c>?\n\n"
+            "<cy>Layout</c>: the level with no decoration.\n"
+            "<cy>Level</c>: the same level, with decoration.",
+            "Layout", "Level",
+            [this](FLAlertLayer*, bool level) {
+                build(level ? layoutforge::Mode::Level : layoutforge::Mode::Layout);
+            }
+        );
+    }
+
+    void build(layoutforge::Mode mode) {
+        if (!m_editorLayer) {
+            return;
+        }
+
         deselectAll();
 
         layoutforge::Options options;
@@ -52,9 +70,9 @@ class $modify(ForgeEditorUI, EditorUI) {
         options.length = mod->getSettingValue<int>("length");
         options.difficulty = mod->getSettingValue<std::string>("difficulty");
         options.theme = mod->getSettingValue<std::string>("theme");
-        options.decorate = mod->getSettingValue<bool>("decorate");
         options.obstacles = mod->getSettingValue<bool>("obstacles");
         options.seed = mod->getSettingValue<int>("seed");
+        options.mode = mode;
 
         std::string error;
         auto result = layoutforge::generate(m_editorLayer, options, error);
@@ -65,7 +83,11 @@ class $modify(ForgeEditorUI, EditorUI) {
 
         auto stats = *result;
         int total = stats.blocks + stats.hazards + stats.deco;
-        std::string message = "Built " + std::to_string(total) + " objects. Seed " + std::to_string(stats.seed);
+        std::string message = "Built " + std::to_string(total) + " objects in "
+            + std::to_string(stats.sections) + " sections. Seed " + std::to_string(stats.seed);
+        if (mode == layoutforge::Mode::Layout) {
+            message += " (layout)";
+        }
 
         if (auto notification = Notification::create(message.c_str(), NotificationIcon::Success, 2.f)) {
             notification->show();
