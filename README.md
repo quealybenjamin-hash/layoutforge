@@ -17,6 +17,13 @@ Geode has no native Linux build. Geometry Dash has no Linux build either. Linux
 players run the Windows game through Wine or Proton, so the Windows build of
 this mod is the Linux build.
 
+## Status
+
+Both targets build clean in GitHub Actions (run 48428843305, commit `e27ebc0`).
+The Android package holds an ARM64 `aarch64` shared object. The Windows package
+holds an x86-64 DLL. The mod has not been loaded inside Geometry Dash yet, so
+test it on your device.
+
 ## What the generator does
 
 1. **Layout pass**: floor blocks, floating platforms, gaps, spikes, pads and orbs.
@@ -31,29 +38,32 @@ this mod is the Linux build.
 ### Android
 
 1. Install the Geode 6.1.0 Android launcher and open GD through it once.
-2. Copy `layoutforge.geode` to `Android/data/com.geode.launcher/files/mods/`.
+2. Copy `layoutforge.generator-android64.geode` to
+   `Android/data/com.geode.launcher/files/mods/`.
 3. Open GD through the launcher, then enable LayoutForge in the Geode menu.
 
 ### Linux (Wine or Proton)
 
 1. Use the Windows installer inside the same Wine or Proton prefix as the game.
 2. Add the DLL override to the launch options: `WINEDLLOVERRIDES="xinput1_4=n,b" %command%`.
-3. Copy the Windows build of `layoutforge.geode` to `<game folder>/geode/mods/`.
+3. Copy the Windows build of `layoutforge.generator.geode` to `<game folder>/geode/mods/`.
 
 ## Build
 
-The workflow in `.github/workflows/build.yml` builds both targets on GitHub
-Actions. Push this folder to a repository, open the **Actions** tab and run
-**Build Geode Mod**. The `.geode` files come out as artifacts.
-
-Local build needs the Geode SDK 6.1.0 and CMake 3.21 or newer. Android also
-needs the Android NDK.
+The workflow in `.github/workflows/build.yml` runs `ci/build.sh` for both
+targets. It pulls the official Geode SDK Docker image and builds with the CMake
+presets inside it.
 
 ```sh
-export GEODE_SDK=/path/to/geode-sdk
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+ci/build.sh android64 6.1.0
+ci/build.sh win 6.1.0
 ```
+
+Output lands in `build-android64/` and `build-win/`. The workflow always uploads
+`build.log` (`build-log-<target>`) and the `.geode` file
+(`geode-build-<target>`).
+
+Local builds need Docker. For Android the SDK image carries the NDK.
 
 ## API notes
 
@@ -65,12 +75,13 @@ Checked against the Geode 6.1.0 headers and the GD 2.2091 bindings:
 - `Notification` is `geode::Notification` from `Geode/ui/Notification.hpp`,
   with `NotificationIcon::Success`.
 - The hook uses `EditorUI::init(LevelEditorLayer*)`, `m_editorLayer` and `deselectAll()`.
+- `mod.json` must say `"geode": "6.1.0"`, not `"v6.1.0"`. The SDK keeps the `v`
+  when it shortens the version and the compare fails.
 
-## Status
+## Tests
 
-The generator logic is tested on its own with a stub harness: a fixed seed
-rebuilds the same level, the decoration and hazard toggles work, and a missing
-editor is handled. The mod has not been run inside Geometry Dash yet.
+The generator logic has its own test: a fixed seed rebuilds the same level, the
+decoration and hazard toggles work, and a missing editor is handled.
 
 ## Layout
 
@@ -80,5 +91,6 @@ CMakeLists.txt           build file
 src/main.cpp             editor button + hook
 src/Generator.*          layout and decoration passes
 src/ObjectIDs.hpp        object table per theme
+ci/build.sh              docker build script
 .github/workflows/       android64 and win builds
 ```
