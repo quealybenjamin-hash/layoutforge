@@ -11,17 +11,41 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config:
-          - target: android64
-          - target: win
+        target: [android64, win]
 
-    name: Build ${{ matrix.config.target }}
+    name: Build ${{ matrix.target }}
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
 
-      - uses: geode-sdk/build-geode-mod-docker@v1
+      - name: Build
+        id: build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          chmod +x ci/build.sh
+          ./ci/build.sh ${{ matrix.target }} 6.1.0 2>&1 | tee build.log
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
-          target: ${{ matrix.config.target }}
-          upload: true
+          name: build-log-${{ matrix.target }}
+          path: build.log
+          if-no-files-found: warn
+
+      - name: Upload .geode
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: geode-build-${{ matrix.target }}
+          path: |
+            build-${{ matrix.target }}/**/*.geode
+            build-${{ matrix.target }}/*.geode
+          if-no-files-found: warn
+
+      - name: Check result
+        if: steps.build.outcome != 'success'
+        run: exit 1
