@@ -73,7 +73,7 @@ class $modify(ForgeEditorUI, EditorUI) {
     }
 
     void startBuild(layoutforge::Mode mode) {
-        auto fields = m_fields;
+        auto& fields = m_fields;
         if (fields->building) {
             if (auto note = Notification::create("Still building", NotificationIcon::Warning, 1.5f)) {
                 note->show();
@@ -125,7 +125,7 @@ class $modify(ForgeEditorUI, EditorUI) {
     }
 
     void buildTick(float) {
-        auto fields = m_fields;
+        auto& fields = m_fields;
         if (!fields->building) {
             this->unschedule(schedule_selector(ForgeEditorUI::buildTick));
             return;
@@ -153,7 +153,7 @@ class $modify(ForgeEditorUI, EditorUI) {
     }
 
     void finishBuild() {
-        auto fields = m_fields;
+        auto& fields = m_fields;
         fields->building = false;
         this->unschedule(schedule_selector(ForgeEditorUI::buildTick));
 
