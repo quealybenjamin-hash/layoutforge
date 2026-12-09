@@ -1,0 +1,57 @@
+{
+	"geode": "v6.1.0",
+	"gd": {
+		"android": "2.2091",
+		"win": "2.2091"
+	},
+	"id": "layoutforge.generator",
+	"name": "LayoutForge",
+	"version": "v1.0.0",
+	"developer": "LayoutForge",
+	"description": "Generate a full level in the editor: layout first, then decoration.",
+	"tags": ["editor", "offline"],
+	"settings": {
+		"length": {
+			"type": "int",
+			"default": 45,
+			"min": 10,
+			"max": 300,
+			"name": "Length (seconds)",
+			"description": "How long the generated level is."
+		},
+		"difficulty": {
+			"type": "string",
+			"default": "Normal",
+			"one-of": ["Easy", "Normal", "Hard"],
+			"name": "Difficulty",
+			"description": "Sets the size of gaps and how many hazards the layout gets."
+		},
+		"theme": {
+			"type": "string",
+			"default": "Tech",
+			"one-of": ["Tech", "Cave", "Sky", "Lava"],
+			"name": "Decoration theme",
+			"description": "The object set used by the decoration pass."
+		},
+		"decorate": {
+			"type": "bool",
+			"default": true,
+			"name": "Add decoration",
+			"description": "Run the decoration pass after the layout pass."
+		},
+		"obstacles": {
+			"type": "bool",
+			"default": true,
+			"name": "Add hazards",
+			"description": "Add spikes, orbs and pads to the layout."
+		},
+		"seed": {
+			"type": "int",
+			"default": 0,
+			"min": 0,
+			"max": 999999,
+			"name": "Seed",
+			"description": "0 picks a new seed each time. Any other number builds the same level again."
+		}
+	}
+}
