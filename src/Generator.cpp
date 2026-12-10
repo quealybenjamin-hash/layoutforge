@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <set>
 #include <string>
@@ -19,7 +20,7 @@ constexpr float GRID = 30.f;      // one editor cell
 constexpr float BASE_Y = 15.f;    // floor row
 constexpr float START_X = 315.f;  // centre of cell 0
 constexpr int START_CELL = -18;   // floor before cell 0, under the spawn
-constexpr int CHUNK = 6;          // objects per placed chunk
+constexpr int CHUNK = 1;          // one object per chunk, paced by the editor
 
 std::string fnum(float value) {
     char buffer[32];
@@ -132,6 +133,17 @@ struct Builder {
         stats.blocks++;
     }
 
+    // Orbs and pads are items, not hazards. They use the same placement rule:
+    // three cells of space, so the player always has a beat.
+    void item(int cell, int row, int id) {
+        if (!allowHazards) return;
+        if (cell - lastHazard < 3) return;
+        if (!hazard.insert({cell, row}).second) return;
+        layout.add(id, px(cell), py(row), "");
+        lastHazard = cell;
+        stats.hazards++;
+    }
+
     // Hazards keep three cells of space, so the player always has a beat.
     void hazardAt(int cell, int row, int id) {
         if (!allowHazards) return;
@@ -142,12 +154,14 @@ struct Builder {
         stats.hazards++;
     }
 
-    void decoAt(int cell, int row, int id, float scale, bool flip = false) {
+    void decoAt(int cell, int row, int id, float scale, bool flip = false,
+                int group = 0, int channel = triggers::accentChannel) {
         if (solid.count({cell, row}) || decoUsed.count({cell, row})) return;
         decoUsed.insert({cell, row});
-        std::string extra = ",21," + std::to_string(triggers::accentChannel);
+        std::string extra = ",21," + std::to_string(channel);
         extra += ",32," + fnum(scale);
         if (flip) extra += ",4,1";
+        if (group > 0) extra += ",57," + std::to_string(group);
         deco.add(id, px(cell), py(row), extra);
         stats.deco++;
     }
@@ -161,6 +175,26 @@ struct Builder {
         extra += ",10," + fnum(triggers::colorFade);
         if (triggers::useBlending) extra += ",17,1";
         trig.add(ids::colorTrigger, px(cell), py(0), extra);
+        stats.triggers++;
+    }
+
+    // 901 move trigger: 51 group, 28/29 offset, 10 duration, 30 easing.
+    void moveTriggerAt(int cell, int group) {
+        std::string extra = ",51," + std::to_string(group);
+        extra += ",28," + std::to_string(static_cast<int>(std::lround(triggers::moveX)));
+        extra += ",29," + std::to_string(static_cast<int>(std::lround(triggers::moveY)));
+        extra += ",10," + fnum(triggers::moveSeconds);
+        extra += ",30," + fnum(triggers::moveEasing);
+        trig.add(ids::moveTrigger, px(cell), py(0), extra);
+        stats.triggers++;
+    }
+
+    // 1007 alpha trigger: 51 group, 35 opacity, 10 duration.
+    void alphaTriggerAt(int cell, int group) {
+        std::string extra = ",51," + std::to_string(group);
+        extra += ",35," + fnum(triggers::decoOpacity);
+        extra += ",10," + fnum(triggers::alphaSeconds);
+        trig.add(ids::alphaTrigger, px(cell), py(0), extra);
         stats.triggers++;
     }
 
@@ -182,8 +216,8 @@ struct Builder {
 int buildPattern(Builder& b, Pattern p, int start, bool hard) {
     switch (p) {
         case Pattern::Rest: {
-            for (int i = 0; i < 8; ++i) b.block(start + i);
-            return 8;
+            for (int i = 0; i < 6; ++i) b.block(start + i);
+            return 6;
         }
 
         case Pattern::Spikes: {
@@ -194,7 +228,7 @@ int buildPattern(Builder& b, Pattern p, int start, bool hard) {
         }
 
         case Pattern::Gap: {
-            int width = 3;
+            int width = hard ? 3 : 2;
             for (int i = 0; i < 10; ++i) {
                 bool inGap = i >= 4 && i < 4 + width;
                 if (!inGap) b.block(start + i);
@@ -214,26 +248,28 @@ int buildPattern(Builder& b, Pattern p, int start, bool hard) {
 
         case Pattern::Hop: {
             for (int i = 0; i < 12; ++i) b.block(start + i);
-            b.block(start + 4, 3, ids::platform);
-            b.block(start + 5, 3, ids::platform);
-            b.block(start + 9, 4, ids::platform);
-            b.block(start + 10, 4, ids::platform);
+            // Row 2 is the highest platform a normal jump can land on.
+            b.block(start + 4, 2, ids::platform);
+            b.block(start + 5, 2, ids::platform);
+            b.block(start + 9, 2, ids::platform);
+            b.block(start + 10, 2, ids::platform);
             b.hazardAt(start + 7, 0, ids::spike);
             return 12;
         }
 
         case Pattern::Orb: {
             for (int i = 0; i < 10; ++i) b.block(start + i);
-            b.hazardAt(start + 4, 3, ids::orbYellow);
-            b.hazardAt(start + 7, 3, ids::orbYellow);
+            // Row 2 is in reach of a jump from the floor.
+            b.item(start + 4, 2, ids::orbYellow);
+            b.item(start + 7, 2, ids::orbYellow);
             return 10;
         }
 
         case Pattern::Pad: {
             for (int i = 0; i < 10; ++i) b.block(start + i);
-            b.hazardAt(start + 3, 0, ids::padYellow);
-            b.block(start + 6, 4, ids::platform);
-            b.block(start + 7, 4, ids::platform);
+            b.item(start + 3, 0, ids::padYellow);
+            b.block(start + 6, 3, ids::platform);
+            b.block(start + 7, 3, ids::platform);
             return 10;
         }
 
@@ -319,24 +355,52 @@ Plan plan(Options const& options) {
     if (b.decorate) {
         auto const& theme = themeFor(options.theme);
 
-        // Ground cover sits under the floor line, so it never covers gameplay.
-        for (int c = START_CELL + 2; c < cell; c += 3) {
-            if (!b.solid.count({c, 0})) continue;
-            if (!rng.chance(70)) continue;
-            b.decoAt(c, -1, theme.ground, rng.range(80, 140) / 100.f, rng.chance(40));
-        }
-
-        // A pylon behind the start of every section gives the level rhythm.
-        for (int start : sectionStarts) {
-            for (int row = 8; row <= 10; ++row) {
-                b.decoAt(start + 1, row, theme.structure, 1.f);
+        // Extra object IDs from the mod settings. Any object in the game works
+        // here, the generator does not need a list of known IDs.
+        std::vector<int> extras;
+        {
+            std::string cur;
+            for (char ch : options.objects) {
+                if (ch >= '0' && ch <= '9') {
+                    cur += ch;
+                } else if (!cur.empty()) {
+                    extras.push_back(std::atoi(cur.c_str()));
+                    cur.clear();
+                }
             }
+            if (!cur.empty()) extras.push_back(std::atoi(cur.c_str()));
         }
 
-        // Accents stay high in the frame.
-        for (int c = START_CELL + 4; c < cell; c += 6) {
-            if (!rng.chance(45)) continue;
-            b.decoAt(c, 6, theme.accent, rng.range(70, 110) / 100.f, rng.chance(50));
+        // Ground line: two objects per three cells, built from three objects
+        // that rotate, so the strip repeats without looking stamped.
+        for (int c = START_CELL; c < cell; c += 2) {
+            if (!b.solid.count({c, 0})) continue;
+            int id = extras.empty()
+                ? theme.ground[(c / 2 + 3) % 3]
+                : extras[(size_t)(c / 2) % extras.size()];
+            b.decoAt(c, -1, id, 1.f, (c % 4) == 0, 0, triggers::bgDecoChannel);
+        }
+
+        // A pillar behind the start of every section. All pillars share one
+        // group, so a single move trigger and a single alpha trigger drive
+        // every one of them.
+        for (int start : sectionStarts) {
+            for (int row = 8; row <= 11; ++row) {
+                int id = theme.structure[(row - 8) % 3];
+                b.decoAt(start + 1, row, id, 1.f, false, triggers::decoGroup, triggers::bgDecoChannel);
+            }
+            b.decoAt(start + 1, 12, theme.accent[0], 1.1f, false, triggers::decoGroup, triggers::bgDecoChannel);
+        }
+
+        // Mid layer: two accents per section, above the jump height.
+        for (int start : sectionStarts) {
+            b.decoAt(start + 4, 6, theme.accent[0], 0.9f, false, 0, triggers::accentChannel);
+            b.decoAt(start + 7, 7, theme.accent[1], 1.f, true, 0, triggers::accentChannel);
+        }
+
+        // High border accents tie the frame together.
+        for (int c = START_CELL; c < cell; c += 12) {
+            b.decoAt(c, 14, theme.accent[(c / 12) % 2], 0.8f, false, 0, triggers::bgDecoChannel);
         }
 
         // Color triggers set the palette once at the start.
@@ -344,6 +408,7 @@ Plan plan(Options const& options) {
         b.colorTriggerAt(START_CELL + 2, triggers::groundChannel, theme.bgR / 2, theme.bgG / 2, theme.bgB / 2);
         b.colorTriggerAt(START_CELL + 3, triggers::objectChannel, 200, 210, 220);
         b.colorTriggerAt(START_CELL + 4, triggers::accentChannel, theme.accentR, theme.accentG, theme.accentB);
+        b.colorTriggerAt(START_CELL + 5, triggers::bgDecoChannel, theme.bgR / 2, theme.bgG / 2, theme.bgB / 2);
 
         // Pulse the accent channel on the beat.
         if (triggers::pulseEverySections > 0) {
@@ -351,6 +416,10 @@ Plan plan(Options const& options) {
                 b.pulseAt(sectionStarts[i], triggers::accentChannel);
             }
         }
+
+        // One move and one alpha trigger drive every pillar.
+        b.moveTriggerAt(START_CELL + 6, triggers::decoGroup);
+        b.alphaTriggerAt(START_CELL + 7, triggers::decoGroup);
     }
 
     Plan out;
