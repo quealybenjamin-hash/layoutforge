@@ -6,6 +6,8 @@
 
 #include "Generator.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +21,8 @@ class $modify(ForgeEditorUI, EditorUI) {
         size_t index = 0;
         int total = 0;
         int placed = 0;
+        double perTick = 1.0;
+        double carry = 0.0;
         layoutforge::Stats stats;
         layoutforge::Mode mode = layoutforge::Mode::Level;
         cocos2d::CCLabelBMFont* label = nullptr;
@@ -93,6 +97,7 @@ class $modify(ForgeEditorUI, EditorUI) {
         options.theme = mod->getSettingValue<std::string>("theme");
         options.obstacles = mod->getSettingValue<bool>("obstacles");
         options.seed = mod->getSettingValue<int>("seed");
+        options.objects = mod->getSettingValue<std::string>("objects");
         options.mode = mode;
 
         auto built = layoutforge::plan(options);
@@ -119,9 +124,17 @@ class $modify(ForgeEditorUI, EditorUI) {
         this->addChild(label);
         fields->label = label;
 
-        // Six objects every 0.05 seconds. A long level takes a few seconds,
-        // so the game stays smooth while the level appears.
-        this->schedule(schedule_selector(ForgeEditorUI::buildTick), 0.05f);
+        // Spread the build over a chosen time: at least minTime, at most
+        // maxTime. The tick stays at 0.05 s, so the objects per tick change.
+        constexpr double TICK = 0.05;
+        int minTime = std::max(1, mod->getSettingValue<int>("minTime"));
+        int maxTime = std::max(minTime, mod->getSettingValue<int>("maxTime"));
+        double target = std::clamp(fields->total * 0.02, (double)minTime, (double)maxTime);
+        int ticks = std::max(1, (int)std::lround(target / TICK));
+        fields->perTick = (double)fields->total / (double)ticks;
+        fields->carry = 0.0;
+
+        this->schedule(schedule_selector(ForgeEditorUI::buildTick), (float)TICK);
     }
 
     void buildTick(float) {
@@ -139,15 +152,26 @@ class $modify(ForgeEditorUI, EditorUI) {
             return;
         }
 
-        auto const& chunk = fields->chunks[fields->index];
-        m_editorLayer->createObjectsFromString(chunk.data, false, false);
+        fields->carry += fields->perTick;
+        int place = (int)fields->carry;
+        if (place > 0) {
+            fields->carry -= place;
+        }
+        int remaining = (int)(fields->chunks.size() - fields->index);
+        if (place > remaining) place = remaining;
 
-        fields->placed += chunk.objects;
-        fields->index++;
+        std::string stage = "level";
+        for (int i = 0; i < place; ++i) {
+            auto const& chunk = fields->chunks[fields->index];
+            m_editorLayer->createObjectsFromString(chunk.data, false, false);
+            stage = chunk.stage;
+            fields->placed += chunk.objects;
+            fields->index++;
+        }
 
         if (fields->label) {
             int percent = fields->total > 0 ? (fields->placed * 100) / fields->total : 100;
-            std::string text = "Building " + chunk.stage + " " + std::to_string(percent) + "%";
+            std::string text = "Building " + stage + " " + std::to_string(percent) + "%";
             fields->label->setString(text.c_str());
         }
     }
