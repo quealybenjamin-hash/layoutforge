@@ -11,7 +11,8 @@ namespace layoutforge::triggers {
 constexpr int bgChannel = 1000;
 constexpr int groundChannel = 1001;
 constexpr int objectChannel = 1;   // layout blocks
-constexpr int accentChannel = 2;   // decoration
+constexpr int accentChannel = 2;   // front decoration
+constexpr int bgDecoChannel = 3;   // decoration behind the level
 
 // Seconds the color change takes. 0 is instant.
 constexpr float colorFade = 0.4f;
@@ -29,5 +30,18 @@ constexpr int pulseMode = 0;
 
 // Place one pulse at every Nth section. 0 turns pulses off.
 constexpr int pulseEverySections = 2;
+
+// The background pillars all use this group, so one trigger can move them.
+constexpr int decoGroup = 10;
+
+// Move trigger on the pillar group: it drifts up and down all level.
+constexpr float moveX = 0.f;
+constexpr float moveY = 22.f;
+constexpr float moveSeconds = 6.f;
+constexpr float moveEasing = 2.f;   // 0 = none, 1 = ease in, 2 = ease out, 3 = in-out
+
+// Alpha trigger on the same group: the pillars start faded, then settle in.
+constexpr float decoOpacity = 0.65f;
+constexpr float alphaSeconds = 3.f;
 
 }

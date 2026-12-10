@@ -6,7 +6,7 @@
 	},
 	"id": "layoutforge.generator",
 	"name": "LayoutForge",
-	"version": "v1.2.0",
+	"version": "v1.3.0",
 	"developer": "LayoutForge",
 	"description": "Generate a full level in the editor: layout first, then decoration.",
 	"tags": ["editor", "offline"],
@@ -38,6 +38,28 @@
 			"default": true,
 			"name": "Add hazards",
 			"description": "Add spikes, orbs and pads to the level."
+		},
+		"objects": {
+			"type": "string",
+			"default": "",
+			"name": "Extra decoration objects",
+			"description": "Object IDs for the decoration, separated by commas. Any object in the game works. Empty uses the theme set. Example: 467,468,469"
+		},
+		"minTime": {
+			"type": "int",
+			"default": 10,
+			"min": 1,
+			"max": 300,
+			"name": "Min time (seconds)",
+			"description": "The build works for at least this many seconds, even for a short level."
+		},
+		"maxTime": {
+			"type": "int",
+			"default": 30,
+			"min": 1,
+			"max": 300,
+			"name": "Max time (seconds)",
+			"description": "The build never takes longer than this many seconds. If max is below min, min wins."
 		},
 		"seed": {
 			"type": "int",

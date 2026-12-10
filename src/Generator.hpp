@@ -15,6 +15,7 @@ struct Options {
     std::string difficulty = "Normal";
     std::string theme = "Tech";
     bool obstacles = true;
+    std::string objects;   // extra decoration IDs, any object in the game
     int seed = 0;                    // 0 = random seed
     Mode mode = Mode::Level;
 };
